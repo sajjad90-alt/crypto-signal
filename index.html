@@ -53,7 +53,7 @@ label.stat{display:block}
 <h1>محلل الإشارات المركّبة للعملات الرقمية</h1>
 <div class="bar">
 <select id="sym" aria-label="العملة">
-<option>BTCUSDT</option><option>ETHUSDT</option><option>BNBUSDT</option><option>SOLUSDT</option><option>XRPUSDT</option><option>DOGEUSDT</option><option>ADAUSDT</option>
+<option>BTCUSDT</option><option>ETHUSDT</option><option>BNBUSDT</option><option>SOLUSDT</option><option>XRPUSDT</option><option>DOGEUSDT</option><option>ADAUSDT</option><optgroup label="شبيه بالفوركس"><option>EURUSDT</option><option>GBPUSDT</option><option>AUDUSDT</option><option>PAXGUSDT</option></optgroup>
 </select>
 <select id="tf" aria-label="الإطار الزمني">
 <option value="15m">15 دقيقة</option><option value="1h" selected>ساعة</option><option value="4h">4 ساعات</option><option value="1d">يوم</option>
@@ -157,7 +157,7 @@ $("score").textContent=`النتيجة ${sc.toFixed(0)} — ${up} صعود، ${d
 async function run(){
 $("err").innerHTML="";$("price").textContent="جارٍ التحميل…";$("go").disabled=true;
 try{const sym=$("sym").value,tf=$("tf").value;
-const [k,hk,fd,fg]=await Promise.all([load(sym,tf),load(sym,HT[tf],300).catch(()=>null),getFund(sym,1),getFG(1)]);
+const [k,hk,fd,fg]=await Promise.all([load(sym,tf),load(sym,HT[tf],300).catch(()=>null),FX.has(sym)?[]:getFund(sym,1),FX.has(sym)?[]:getFG(1)]);
 const res=analyze(k,{fund:fd.length?fd[fd.length-1].r:null,fg:fg.length?fg[fg.length-1].v:null});
 res.htf=hk?htfTrend(hk).pop():0;res.htfn=HT[tf];render(res)}
 catch(e){$("err").innerHTML='<div class="err">تعذّر جلب البيانات من Binance. تأكد من الاتصال، أو جرّب VPN إن كان الموقع محجوباً في بلدك، ثم اضغط تحديث.</div>';$("price").textContent=""}
@@ -189,7 +189,7 @@ else h+='<p>الإشارة محايدة: لا تدخل صفقة جديدة وا�
 h+='<p class="note">ضع أمر وقف الخسارة فعلياً عند الدخول ولا تحرّكه للأسفل. الحد الأدنى للصفقة في Binance نحو 5 دولارات. هذه مستويات حسابية وليست ضماناً.</p>';
 $("lv").innerHTML=h}
 
-const HT={"15m":"4h","1h":"4h","4h":"1d","1d":"1w"};
+const FX=new Set(["EURUSDT","GBPUSDT","AUDUSDT","PAXGUSDT"]);const HT={"15m":"4h","1h":"4h","4h":"1d","1d":"1w"};
 function extra(x){const o=[];if(!x)return o;
 if(x.fund!=null)o.push({id:"fund",name:"معدل التمويل",val:(x.fund*100).toFixed(3)+"%",vote:x.fund>=0.0003?-1:x.fund<=-0.0001?1:0});
 if(x.fg!=null)o.push({id:"fg",name:"الخوف والطمع",val:String(x.fg),vote:x.fg<=25?1:x.fg>=75?-1:0});
@@ -261,7 +261,7 @@ return all}
 
 $("btgo").onclick=async()=>{
 const H=+$("hz").value,sym=$("sym").value,tf=$("tf").value;$("btgo").disabled=true;$("bt").innerHTML='<p class="note">جارٍ جلب البيانات وإجراء الاختبار، قد يستغرق عشرات الثواني…</p>';
-try{const [k,hk,fund,fg]=await Promise.all([loadMany(sym,tf,3),load(sym,HT[tf],1000),getFund(sym,1000),getFG(0)]);
+try{const [k,hk,fund,fg]=await Promise.all([loadMany(sym,tf,3),load(sym,HT[tf],1000),FX.has(sym)?[]:getFund(sym,1000),FX.has(sym)?[]:getFG(0)]);
 setTimeout(()=>{try{showBT(runBT(k,H,hk,fund,fg),H,{f:fund.length,g:fg.length,h:HT[tf]})}catch(e){$("bt").innerHTML='<div class="err">حدث خطأ أثناء الاختبار.</div>'}$("btgo").disabled=false},50)}
 catch(e){$("bt").innerHTML='<div class="err">تعذّر جلب البيانات من Binance.</div>';$("btgo").disabled=false}};
 
