@@ -34,6 +34,13 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
 .num{direction:ltr;unicode-bidi:embed;color:var(--mute)}
 .note{color:var(--mute);font-size:.85rem;margin:14px 2px}
 .err{background:var(--sell);color:#fff;padding:10px 12px;border-radius:8px;margin:12px 0}
+.bt{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:14px 0}
+.bt h2{font-size:1.05rem;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.stat{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stat b{display:block;font-size:1.3rem}.stat span{color:var(--mute);font-size:.82rem}
+.good{color:var(--buy)}.bad{color:var(--sell)}
+.bt table{border:0;margin-top:6px}
 @media (prefers-reduced-motion:reduce){.mark{transition:none}}
 </style>
 </head>
@@ -61,6 +68,16 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
 <thead><tr><th>تضمين</th><th>المؤشر</th><th>القيمة</th><th>الصوت</th></tr></thead>
 <tbody id="rows"></tbody>
 </table>
+<section class="bt">
+<h2>اختبار تاريخي (Backtest)</h2>
+<div class="bar">
+<select id="hz" aria-label="مدة الاحتفاظ">
+<option value="3">بعد 3 شموع</option><option value="6" selected>بعد 6 شموع</option><option value="12">بعد 12 شمعة</option>
+</select>
+<button id="btgo">ابدأ الاختبار</button>
+</div>
+<div id="bt"><p class="note">يطبّق الأداة على آخر 1000 شمعة، ويقيس هل تحرك السعر في اتجاه التوصية بعد المدة المختارة. يخصم 0.2% رسوماً لكل صفقة.</p></div>
+</section>
 <p class="note">كل مؤشر يعطي صوتاً: صعود +1 أو هبوط −1 أو محايد 0. النتيجة = متوسط الأصوات المفعّلة. فوق +30 شراء، وتحت −30 بيع، وما بينهما محايد. ألغِ تفعيل أي مؤشر لاستبعاده.</p>
 <p class="note">أداة مساعدة للتحليل وليست نصيحة مالية ولا ضمان ربح. المؤشرات تخطئ كثيراً، فلا تتداول بمال لا تتحمل خسارته.</p>
 </main>
@@ -101,8 +118,8 @@ return{price:P,list:[
 {id:"obv",name:"OBV (الحجم)",val:obs[i]>obS?"فوق متوسطه":"تحت متوسطه",vote:obs[i]>obS?1:-1}
 ]}}
 
-async function load(sym,tf){
-let last;for(const h of HOSTS){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=300`);if(!r.ok)throw new Error(r.status);return await r.json()}catch(e){last=e}}
+async function load(sym,tf,lim=300){
+let last;for(const h of HOSTS){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`);if(!r.ok)throw new Error(r.status);return await r.json()}catch(e){last=e}}
 throw last}
 
 function render(res){
@@ -131,6 +148,41 @@ $("err").innerHTML="";$("price").textContent="جارٍ التحميل…";$("go"
 try{render(analyze(await load($("sym").value,$("tf").value)))}
 catch(e){$("err").innerHTML='<div class="err">تعذّر جلب البيانات من Binance. تأكد من الاتصال، أو جرّب VPN إن كان الموقع محجوباً في بلدك، ثم اضغط تحديث.</div>';$("price").textContent=""}
 $("go").disabled=false}
+
+
+function runBT(k,H){
+const c=k.map(x=>+x[4]),n=c.length;
+let sig=0,win=0,sum=0,ups=0,tot=0;const per={};
+for(let j=300;j<n-H;j++){
+const r=analyze(k.slice(j-299,j+1));
+const on=r.list.filter(x=>enabled[x.id]!==false);if(!on.length)continue;
+const sc=on.reduce((s,x)=>s+x.vote,0)/on.length*100;
+const ret=(c[j+H]-c[j])/c[j]*100;
+tot++;if(ret>0)ups++;
+on.forEach(x=>{if(x.vote){const p=per[x.name]||(per[x.name]={n:0,w:0});p.n++;if((x.vote>0)===(ret>0))p.w++}});
+if(sc>30||sc<-30){const d=sc>30?1:-1;sig++;sum+=d*ret-0.2;if(d*ret>0)win++}}
+return{sig,win,sum,ups,tot,per}}
+
+function showBT(r,H){
+const wr=r.sig?r.win/r.sig*100:0,avg=r.sig?r.sum/r.sig:0,base=r.tot?r.ups/r.tot*100:0;
+const ok=r.sig>=30&&wr>=55&&avg>0;
+let verdict=r.sig<30?"عدد الإشارات قليل جداً فلا يمكن الحكم.":ok?"النتيجة إيجابية في هذه الفترة، لكنها لا تضمن المستقبل.":"لا توجد ميزة واضحة. لا تعتمد على الأداة وحدها.";
+const rows=Object.entries(r.per).map(([m,p])=>({m,n:p.n,a:p.w/p.n*100})).sort((a,b)=>b.a-a.a)
+.map(x=>`<tr><td>${x.m}</td><td class="num">${x.n}</td><td class="${x.a>=55?"good":x.a<48?"bad":""}">${x.a.toFixed(0)}%</td></tr>`).join("");
+$("bt").innerHTML=`<div class="grid">
+<div class="stat"><b>${r.sig}</b><span>عدد الإشارات (شراء/بيع)</span></div>
+<div class="stat"><b class="${wr>=55?"good":wr<50?"bad":""}">${wr.toFixed(0)}%</b><span>نسبة الإشارات الصحيحة</span></div>
+<div class="stat"><b class="${avg>0?"good":"bad"}">${avg.toFixed(2)}%</b><span>متوسط الربح لكل صفقة بعد الرسوم</span></div>
+<div class="stat"><b>${base.toFixed(0)}%</b><span>نسبة صعود السعر عشوائياً (للمقارنة)</span></div></div>
+<p><b>${verdict}</b></p>
+<table><thead><tr><th>المؤشر</th><th>مرات إعطاء صوت</th><th>دقته</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="note">المدة: ${H} شموع بعد الإشارة. الاختبار على بيانات سابقة فقط، ولا يشمل الانزلاق السعري، والإشارات المتتالية تتداخل أحياناً، فلا تعتبره ضماناً. جرّب عملات وأطر زمنية مختلفة.</p>`}
+
+$("btgo").onclick=async()=>{
+const H=+$("hz").value;$("btgo").disabled=true;$("bt").innerHTML='<p class="note">جارٍ الاختبار، قد يستغرق ثواني…</p>';
+try{const k=await load($("sym").value,$("tf").value,1000);
+setTimeout(()=>{try{showBT(runBT(k,H),H)}catch(e){$("bt").innerHTML='<div class="err">حدث خطأ أثناء الاختبار.</div>'}$("btgo").disabled=false},50)}
+catch(e){$("bt").innerHTML='<div class="err">تعذّر جلب البيانات من Binance.</div>';$("btgo").disabled=false}};
 
 $("go").onclick=run;$("sym").onchange=run;$("tf").onchange=run;run();
 </script>
