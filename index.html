@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>محلل الإشارات المركّبة للعملات الرقمية</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14212b;--mute:#5d6b77;--line:#d6dde3;--buy:#17795a;--sell:#b23a48;--neu:#9a7414}
+@media (prefers-color-scheme:dark){:root{--bg:#0e161c;--card:#16222b;--ink:#e7eef3;--mute:#8fa1ae;--line:#26353f;--buy:#3fc79a;--sell:#ef7a88;--neu:#e0b84a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",Tahoma,sans-serif;line-height:1.6}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:1.2rem;margin:4px 0 12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap}
+select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);flex:1;min-width:90px}
+button{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;cursor:pointer}
+:focus-visible{outline:3px solid var(--neu);outline-offset:2px}
+.verdict{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:14px 0;padding:20px 16px;text-align:center}
+.price{color:var(--mute);font-size:.95rem}
+.word{font-size:3.2rem;font-weight:700;line-height:1.2;margin:6px 0}
+.word.buy{color:var(--buy)}.word.sell{color:var(--sell)}.word.neu{color:var(--neu)}
+.meter{position:relative;height:12px;border-radius:6px;margin:18px 6px 6px;background:linear-gradient(to left,var(--buy) 0 35%,var(--line) 35% 65%,var(--sell) 65% 100%)}
+.mark{position:absolute;top:-5px;width:6px;height:22px;background:var(--ink);border-radius:3px;transform:translateX(50%);transition:right .5s}
+.scale{display:flex;justify-content:space-between;color:var(--mute);font-size:.8rem;padding:0 4px}
+.score{margin-top:8px;color:var(--mute)}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);font-size:.92rem}
+th{color:var(--mute);font-weight:600;font-size:.82rem}
+tr:last-child td{border-bottom:0}
+.chip{display:inline-block;min-width:58px;text-align:center;padding:2px 8px;border-radius:99px;font-weight:600;font-size:.85rem}
+.chip.buy{background:var(--buy);color:#fff}.chip.sell{background:var(--sell);color:#fff}.chip.neu{background:var(--line);color:var(--ink)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
+.num{direction:ltr;unicode-bidi:embed;color:var(--mute)}
+.note{color:var(--mute);font-size:.85rem;margin:14px 2px}
+.err{background:var(--sell);color:#fff;padding:10px 12px;border-radius:8px;margin:12px 0}
+@media (prefers-reduced-motion:reduce){.mark{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>محلل الإشارات المركّبة للعملات الرقمية</h1>
+<div class="bar">
+<select id="sym" aria-label="العملة">
+<option>BTCUSDT</option><option>ETHUSDT</option><option>BNBUSDT</option><option>SOLUSDT</option><option>XRPUSDT</option><option>DOGEUSDT</option><option>ADAUSDT</option>
+</select>
+<select id="tf" aria-label="الإطار الزمني">
+<option value="15m">15 دقيقة</option><option value="1h" selected>ساعة</option><option value="4h">4 ساعات</option><option value="1d">يوم</option>
+</select>
+<button id="go">تحديث التحليل</button>
+</div>
+<div id="err"></div>
+<section class="verdict" aria-live="polite">
+<div class="price" id="price">جارٍ التحميل…</div>
+<div class="word neu" id="word">—</div>
+<div class="meter"><div class="mark" id="mark" style="right:50%"></div></div>
+<div class="scale"><span>صعود +100</span><span>محايد</span><span>هبوط −100</span></div>
+<div class="score" id="score"></div>
+</section>
+<table>
+<thead><tr><th>تضمين</th><th>المؤشر</th><th>القيمة</th><th>الصوت</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<p class="note">كل مؤشر يعطي صوتاً: صعود +1 أو هبوط −1 أو محايد 0. النتيجة = متوسط الأصوات المفعّلة. فوق +30 شراء، وتحت −30 بيع، وما بينهما محايد. ألغِ تفعيل أي مؤشر لاستبعاده.</p>
+<p class="note">أداة مساعدة للتحليل وليست نصيحة مالية ولا ضمان ربح. المؤشرات تخطئ كثيراً، فلا تتداول بمال لا تتحمل خسارته.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const HOSTS=["https://api.binance.com","https://data-api.binance.vision"];
+const enabled={};
+
+function sma(a,n){return a.map((_,i)=>i<n-1?null:a.slice(i-n+1,i+1).reduce((s,x)=>s+x,0)/n)}
+function ema(a,n){const k=2/(n+1);const o=[];let p=null;a.forEach((x,i)=>{if(x==null){o.push(null);return}p=p==null?x:x*k+p*(1-k);o.push(p)});return o}
+function rsi(c,n=14){let g=0,l=0;for(let i=1;i<=n;i++){const d=c[i]-c[i-1];d>0?g+=d:l-=d}g/=n;l/=n;for(let i=n+1;i<c.length;i++){const d=c[i]-c[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n}return l===0?100:100-100/(1+g/l)}
+function stoch(h,l,c,n=14){const i=c.length-1;const k=j=>{const hh=Math.max(...h.slice(j-n+1,j+1)),ll=Math.min(...l.slice(j-n+1,j+1));return hh===ll?50:(c[j]-ll)/(hh-ll)*100};const ks=[k(i-2),k(i-1),k(i)];return{k:ks[2],d:(ks[0]+ks[1]+ks[2])/3}}
+function cci(h,l,c,n=20){const tp=c.map((x,i)=>(h[i]+l[i]+x)/3);const w=tp.slice(-n);const m=w.reduce((s,x)=>s+x,0)/n;const md=w.reduce((s,x)=>s+Math.abs(x-m),0)/n;return md===0?0:(tp[tp.length-1]-m)/(0.015*md)}
+function adx(h,l,c,n=14){let tr=0,pd=0,md=0;const dxs=[];let a=null;
+for(let i=1;i<c.length;i++){const up=h[i]-h[i-1],dn=l[i-1]-l[i];const t=Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1]));const p=up>dn&&up>0?up:0,m=dn>up&&dn>0?dn:0;
+if(i<=n){tr+=t;pd+=p;md+=m;if(i<n)continue}else{tr=tr-tr/n+t;pd=pd-pd/n+p;md=md-md/n+m}
+const pi=100*pd/tr,mi=100*md/tr;dxs.push({dx:100*Math.abs(pi-mi)/(pi+mi||1),pi,mi})}
+let v=dxs.slice(0,n).reduce((s,x)=>s+x.dx,0)/n;for(let i=n;i<dxs.length;i++)v=(v*(n-1)+dxs[i].dx)/n;const last=dxs[dxs.length-1];return{adx:v,pi:last.pi,mi:last.mi}}
+
+function analyze(k){
+const h=k.map(x=>+x[2]),l=k.map(x=>+x[3]),c=k.map(x=>+x[4]),v=k.map(x=>+x[5]);const i=c.length-1,P=c[i];
+const s20=sma(c,20),s50=sma(c,50),e12=ema(c,12),e26=ema(c,26);
+const macdL=e12.map((x,j)=>x-e26[j]);const sig=ema(macdL,9);
+const m20=s20[i],sd=Math.sqrt(c.slice(-20).reduce((s,x)=>s+(x-m20)**2,0)/20),up=m20+2*sd,lo=m20-2*sd;
+let ob=0;const obs=[0];for(let j=1;j<c.length;j++){ob+=c[j]>c[j-1]?v[j]:c[j]<c[j-1]?-v[j]:0;obs.push(ob)}
+const obS=sma(obs,20)[i];
+const R=rsi(c),S=stoch(h,l,c),C=cci(h,l,c),A=adx(h,l,c);
+const f=(x,d=2)=>x.toFixed(d);
+return{price:P,list:[
+{id:"sma",name:"تقاطع SMA 20/50",val:`${f(s20[i])} / ${f(s50[i])}`,vote:s20[i]>s50[i]?1:-1},
+{id:"ema",name:"تقاطع EMA 12/26",val:`${f(e12[i])} / ${f(e26[i])}`,vote:e12[i]>e26[i]?1:-1},
+{id:"macd",name:"MACD",val:f(macdL[i],4),vote:macdL[i]>sig[i]?1:-1},
+{id:"adx",name:"ADX و DI",val:`ADX ${f(A.adx,1)}`,vote:A.adx<20?0:(A.pi>A.mi?1:-1)},
+{id:"rsi",name:"RSI",val:f(R,1),vote:R<30?1:R>70?-1:0},
+{id:"stoch",name:"Stochastic",val:`K ${f(S.k,1)}`,vote:S.k<20?1:S.k>80?-1:0},
+{id:"cci",name:"CCI",val:f(C,0),vote:C<-100?1:C>100?-1:0},
+{id:"bb",name:"Bollinger",val:`${f(P)}`,vote:P<lo?1:P>up?-1:0},
+{id:"obv",name:"OBV (الحجم)",val:obs[i]>obS?"فوق متوسطه":"تحت متوسطه",vote:obs[i]>obS?1:-1}
+]}}
+
+async function load(sym,tf){
+let last;for(const h of HOSTS){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=300`);if(!r.ok)throw new Error(r.status);return await r.json()}catch(e){last=e}}
+throw last}
+
+function render(res){
+$("price").textContent=`السعر الحالي: ${res.price} دولار`;
+const rows=$("rows");rows.innerHTML="";
+res.list.forEach(x=>{
+if(!(x.id in enabled))enabled[x.id]=true;
+const cls=x.vote>0?"buy":x.vote<0?"sell":"neu",txt=x.vote>0?"صعود":x.vote<0?"هبوط":"محايد";
+const tr=document.createElement("tr");
+tr.innerHTML=`<td><input type="checkbox" ${enabled[x.id]?"checked":""} aria-label="تضمين ${x.name}"></td><td>${x.name}</td><td class="num">${x.val}</td><td><span class="chip ${cls}">${txt}</span></td>`;
+tr.querySelector("input").onchange=e=>{enabled[x.id]=e.target.checked;summary(res)};
+rows.appendChild(tr)});
+summary(res)}
+
+function summary(res){
+const on=res.list.filter(x=>enabled[x.id]);
+const sc=on.length?on.reduce((s,x)=>s+x.vote,0)/on.length*100:0;
+const w=$("word");const cls=sc>30?"buy":sc<-30?"sell":"neu";
+w.className="word "+cls;w.textContent=sc>30?"شراء":sc<-30?"بيع":"محايد";
+$("mark").style.right=(50-sc/2)+"%";
+const up=on.filter(x=>x.vote>0).length,dn=on.filter(x=>x.vote<0).length;
+$("score").textContent=`النتيجة ${sc.toFixed(0)} — ${up} صعود، ${dn} هبوط، ${on.length-up-dn} محايد`}
+
+async function run(){
+$("err").innerHTML="";$("price").textContent="جارٍ التحميل…";$("go").disabled=true;
+try{render(analyze(await load($("sym").value,$("tf").value)))}
+catch(e){$("err").innerHTML='<div class="err">تعذّر جلب البيانات من Binance. تأكد من الاتصال، أو جرّب VPN إن كان الموقع محجوباً في بلدك، ثم اضغط تحديث.</div>';$("price").textContent=""}
+$("go").disabled=false}
+
+$("go").onclick=run;$("sym").onchange=run;$("tf").onchange=run;run();
+</script>
+</body>
+</html>
