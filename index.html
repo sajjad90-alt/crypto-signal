@@ -85,7 +85,7 @@ label.stat{display:block}
 </select>
 <button id="btgo">ابدأ الاختبار</button>
 </div>
-<div id="bt"><p class="note">يختبر الأداة على آخر 3000 شمعة بصفقات مستقلة غير متداخلة، ويقارن الأوزان المتساوية بالتكيّفية، ويعرض الأداء في نصفَي الفترة للتأكد من ثباته. يخصم 0.2% رسوماً لكل صفقة.</p></div>
+<div id="bt"><p class="note">يقارن النسخة القديمة (احتفاظ ثابت بلا فلتر) بالنسخة المحسّنة (فلتر الاتجاه الأكبر + التمويل والخوف والطمع + وقف خسارة وهدف). آخر 3000 شمعة، صفقات مستقلة، ويعرض نصفَي الفترة. يخصم 0.2% رسوماً لكل صفقة.</p></div>
 </section>
 <p class="note">كل مؤشر يعطي صوتاً: صعود +1 أو هبوط −1 أو محايد 0. النتيجة = متوسط الأصوات المفعّلة. فوق +30 شراء، وتحت −30 بيع، وما بينهما محايد. ألغِ تفعيل أي مؤشر لاستبعاده.</p>
 <p class="note">أداة مساعدة للتحليل وليست نصيحة مالية ولا ضمان ربح. المؤشرات تخطئ كثيراً، فلا تتداول بمال لا تتحمل خسارته.</p>
@@ -106,7 +106,7 @@ if(i<=n){tr+=t;pd+=p;md+=m;if(i<n)continue}else{tr=tr-tr/n+t;pd=pd-pd/n+p;md=md-
 const pi=100*pd/tr,mi=100*md/tr;dxs.push({dx:100*Math.abs(pi-mi)/(pi+mi||1),pi,mi})}
 let v=dxs.slice(0,n).reduce((s,x)=>s+x.dx,0)/n;for(let i=n;i<dxs.length;i++)v=(v*(n-1)+dxs[i].dx)/n;const last=dxs[dxs.length-1];return{adx:v,pi:last.pi,mi:last.mi}}
 
-function analyze(k){
+function analyze(k,ctx){
 const h=k.map(x=>+x[2]),l=k.map(x=>+x[3]),c=k.map(x=>+x[4]),v=k.map(x=>+x[5]);const i=c.length-1,P=c[i];
 const s20=sma(c,20),s50=sma(c,50),e12=ema(c,12),e26=ema(c,26);
 const macdL=e12.map((x,j)=>x-e26[j]);const sig=ema(macdL,9);
@@ -127,7 +127,7 @@ return{price:P,atr,adx:A.adx,list:[
 {id:"cci",name:"CCI",val:f(C,0),vote:C<-100?1:C>100?-1:0},
 {id:"bb",name:"Bollinger",val:`${f(P)}`,vote:P<lo?1:P>up?-1:0},
 {id:"obv",name:"OBV (الحجم)",val:obs[i]>obS?"فوق متوسطه":"تحت متوسطه",vote:obs[i]>obS?1:-1}
-]}}
+].concat(extra(ctx))}}
 
 async function load(sym,tf,lim=300){
 let last;for(const h of HOSTS){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`);if(!r.ok)throw new Error(r.status);return await r.json()}catch(e){last=e}}
@@ -148,15 +148,18 @@ summary(res)}
 function summary(res){
 const on=res.list.filter(x=>enabled[x.id]);
 const sc=score(res.list,res.adx,$("mode").value);
-const w=$("word");const cls=sc>30?"buy":sc<-30?"sell":"neu";
-w.className="word "+cls;w.textContent=sc>30?"شراء":sc<-30?"بيع":"محايد";
+const D=dirOf(res,sc);const w=$("word");const cls=D.d>0?"buy":D.d<0?"sell":"neu";
+w.className="word "+cls;w.textContent=D.d>0?"شراء":D.d<0?"بيع":"محايد";
 $("mark").style.right=(50-sc/2)+"%";
 const up=on.filter(x=>x.vote>0).length,dn=on.filter(x=>x.vote<0).length;
-$("score").textContent=`النتيجة ${sc.toFixed(0)} — ${up} صعود، ${dn} هبوط، ${on.length-up-dn} محايد`;plan()}
+$("score").textContent=`النتيجة ${sc.toFixed(0)} — ${up} صعود، ${dn} هبوط، ${on.length-up-dn} محايد${D.b?" — أُلغيت الإشارة: ضد الاتجاه الأكبر":""}`;plan()}
 
 async function run(){
 $("err").innerHTML="";$("price").textContent="جارٍ التحميل…";$("go").disabled=true;
-try{render(analyze(await load($("sym").value,$("tf").value)))}
+try{const sym=$("sym").value,tf=$("tf").value;
+const [k,hk,fd,fg]=await Promise.all([load(sym,tf),load(sym,HT[tf],300).catch(()=>null),getFund(sym,1),getFG(1)]);
+const res=analyze(k,{fund:fd.length?fd[fd.length-1].r:null,fg:fg.length?fg[fg.length-1].v:null});
+res.htf=hk?htfTrend(hk).pop():0;res.htfn=HT[tf];render(res)}
 catch(e){$("err").innerHTML='<div class="err">تعذّر جلب البيانات من Binance. تأكد من الاتصال، أو جرّب VPN إن كان الموقع محجوباً في بلدك، ثم اضغط تحديث.</div>';$("price").textContent=""}
 $("go").disabled=false}
 
@@ -174,42 +177,80 @@ function plan(){
 if(!LAST)return;const r=LAST,sc=score(r.list,r.adx,$("mode").value),P=r.price;
 const reg=r.adx>=25?"سوق متجه":r.adx<20?"سوق عرضي":"سوق انتقالي";
 let h=`<p>حالة السوق: <b>${reg}</b> (ADX ${r.adx.toFixed(0)}). ${r.adx>=25?"مؤشرات الاتجاه أوثق هنا.":r.adx<20?"مؤشرات الارتداد أوثق هنا.":"لا أفضلية واضحة لنوع المؤشرات."}</p>`;
-if(sc>30){
+const D=dirOf(r,sc);h+=`<p>الاتجاه الأكبر (${r.htfn||"-"}): <b>${r.htf>0?"صاعد":r.htf<0?"هابط":"محايد"}</b></p>`;
+if(D.d>0){
 const cap=+$("cap").value||0,rk=(+$("rk").value||1)/100,stop=P-1.5*r.atr,tp=P+3*r.atr,dist=P-stop;
 let units=cap*rk/dist;if(units*P>cap)units=cap/P;
 h+=`<p>إشارة شراء. المستويات المقترحة (حسب تذبذب السوق ATR):</p>
 <p>الدخول: <b class="num">${fp(P)}</b> — وقف الخسارة: <b class="bad num">${fp(stop)}</b> (${(dist/P*100).toFixed(1)}%-) — الهدف: <b class="good num">${fp(tp)}</b> (نسبة 1:2)</p>
 <p>الحجم: <b class="num">${units.toPrecision(3)}</b> وحدة ≈ <b class="num">${(units*P).toFixed(2)}$</b>، وأقصى خسارة عند وقف الخسارة ≈ <b class="bad num">${(units*dist).toFixed(2)}$</b></p>`}
-else if(sc<-30)h+='<p>إشارة بيع. في التداول الفوري تعني تجنّب الشراء الآن أو الخروج من مركز قائم.</p>';
+else if(D.d<0)h+='<p>إشارة بيع. في التداول الفوري تعني تجنّب الشراء الآن أو الخروج من مركز قائم.</p>';
 else h+='<p>الإشارة محايدة: لا تدخل صفقة جديدة وانتظر.</p>';
 h+='<p class="note">ضع أمر وقف الخسارة فعلياً عند الدخول ولا تحرّكه للأسفل. الحد الأدنى للصفقة في Binance نحو 5 دولارات. هذه مستويات حسابية وليست ضماناً.</p>';
 $("lv").innerHTML=h}
 
-function runBT(k,H){
-const c=k.map(x=>+x[4]),n=c.length,recs=[];
-for(let j=300;j<n-H;j++){
-const r=analyze(k.slice(j-299,j+1));
-recs.push({j,e:score(r.list,r.adx,"eq"),a:score(r.list,r.adx,"adapt"),ret:(c[j+H]-c[j])/c[j]*100})}
+const HT={"15m":"4h","1h":"4h","4h":"1d","1d":"1w"};
+function extra(x){const o=[];if(!x)return o;
+if(x.fund!=null)o.push({id:"fund",name:"معدل التمويل",val:(x.fund*100).toFixed(3)+"%",vote:x.fund>=0.0003?-1:x.fund<=-0.0001?1:0});
+if(x.fg!=null)o.push({id:"fg",name:"الخوف والطمع",val:String(x.fg),vote:x.fg<=25?1:x.fg>=75?-1:0});
+return o}
+function dirOf(r,sc){let d=sc>30?1:sc<-30?-1:0,b=false;
+if(d===1&&r.htf===-1){d=0;b=true}if(d===-1&&r.htf===1){d=0;b=true}return{d,b}}
+function htfTrend(hk){const c=hk.map(x=>+x[4]),e2=ema(c,20),e5=ema(c,50);
+return c.map((x,i)=>i<50?0:x>e5[i]&&e2[i]>e5[i]?1:x<e5[i]&&e2[i]<e5[i]?-1:0)}
+async function getJ(u){try{const r=await fetch(u);if(!r.ok)throw 0;return await r.json()}catch(e){return null}}
+async function getFund(sym,lim){const d=await getJ(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${sym}&limit=${lim}`);
+return Array.isArray(d)?d.map(x=>({t:+x.fundingTime,r:+x.fundingRate})):[]}
+async function getFG(lim){const d=await getJ(`https://api.alternative.me/fng/?limit=${lim}`);
+return d&&d.data?d.data.map(x=>({t:+x.timestamp*1000,v:+x.value})).sort((a,b)=>a.t-b.t):[]}
+function lastLE(arr,t,gap){let lo=0,hi=arr.length-1,a=-1;
+while(lo<=hi){const m=(lo+hi)>>1;if(arr[m].t<=t){a=m;lo=m+1}else hi=m-1}
+return a>=0&&t-arr[a].t<=gap?arr[a]:null}
+
+function sim(d,hi,lo,c,j,atr,H){const e=c[j],st=e-d*1.5*atr,tp=e+d*3*atr;
+for(let t=j+1;t<=j+2*H;t++){
+const hs=d>0?lo[t]<=st:hi[t]>=st,ht=d>0?hi[t]>=tp:lo[t]<=tp;
+if(hs)return{x:-1.5*atr/e*100-0.2,dur:t-j};
+if(ht)return{x:3*atr/e*100-0.2,dur:t-j}}
+const t=j+2*H;return{x:d*(c[t]-e)/e*100-0.2,dur:2*H}}
+
+function runBT(k,H,hk,fund,fg){
+const hi=k.map(x=>+x[2]),lo=k.map(x=>+x[3]),c=k.map(x=>+x[4]),n=c.length,recs=[];
+const ht=htfTrend(hk);let p=0;
+for(let j=300;j<n-2*H;j++){
+const ct=+k[j][6],t0=+k[j][0];
+while(p+1<hk.length&&+hk[p+1][6]<=ct)p++;
+const tr=+hk[p][6]<=ct?ht[p]:0;
+const f=lastLE(fund,t0,12*36e5),g=lastLE(fg,t0,2*864e5);
+const r=analyze(k.slice(j-299,j+1),{fund:f?f.r:null,fg:g?g.v:null});
+const v1=score(r.list.filter(x=>x.id!=="fund"&&x.id!=="fg"),r.adx,"eq"),v2=score(r.list,r.adx,"eq");
+const d1=v1>30?1:v1<-30?-1:0;
+let d2=v2>30?1:v2<-30?-1:0;if(d2===tr*-1&&d2!==0)d2=0;
+const o={j,d1,r1:(c[j+H]-c[j])/c[j]*100,d2,x2:0,dur2:H};
+if(d2){const m=sim(d2,hi,lo,c,j,r.atr,H);o.x2=m.x;o.dur2=m.dur}
+recs.push(o)}
 return recs}
 
-function stats(recs,key,H,a,b){
+function stats(recs,sys,H,a,b){
 let n=0,w=0,s1=0,s2=0,next=-1;
-for(const r of recs){if(r.j<a||r.j>=b||r.j<next)continue;const v=r[key];
-if(v>30||v<-30){const d=v>30?1:-1,x=d*r.ret-0.2;n++;if(d*r.ret>0)w++;s1+=x;s2+=x*x;next=r.j+H}}
-const m=n?s1/n:0,sd=n>1?Math.sqrt(Math.max(0,(s2-n*m*m)/(n-1))):0;
-const p=n?w/n:0,z=1.96,den=1+z*z/Math.max(n,1),ctr=(p+z*z/(2*Math.max(n,1)))/den,mar=z*Math.sqrt(p*(1-p)/Math.max(n,1)+z*z/(4*Math.max(n,1)**2))/den;
+for(const r of recs){if(r.j<a||r.j>=b||r.j<next)continue;
+const d=sys===1?r.d1:r.d2;if(!d)continue;
+const x=sys===1?d*r.r1-0.2:r.x2,dur=sys===1?H:r.dur2;
+n++;if(x+0.2>0)w++;s1+=x;s2+=x*x;next=r.j+dur}
+const N=Math.max(n,1),m=n?s1/n:0,sd=n>1?Math.sqrt(Math.max(0,(s2-n*m*m)/(n-1))):0;
+const p=n?w/n:0,z=1.96,den=1+z*z/N,ctr=(p+z*z/(2*N))/den,mar=z*Math.sqrt(p*(1-p)/N+z*z/(4*N*N))/den;
 return{n,wr:p*100,lo:n?(ctr-mar)*100:0,hi:n?(ctr+mar)*100:0,avg:m,se:n>1?sd/Math.sqrt(n):0}}
 
-function showBT(recs,H){
-const mid=recs[recs.length>>1].j,ups=recs.filter(r=>r.ret>0).length/recs.length*100;
-const rows=[["e","متساوية"],["a","تكيّفية"]].map(([k,nm])=>({nm,s:stats(recs,k,H,0,1e9),f:stats(recs,k,H,0,mid),g:stats(recs,k,H,mid,1e9)}));
+function showBT(recs,H,info){
+const mid=recs[recs.length>>1].j,ups=recs.filter(r=>r.r1>0).length/recs.length*100;
+const rows=[[1,"قبل التحسينات"],[2,"بعد التحسينات"]].map(([s,nm])=>({nm,s:stats(recs,s,H,0,1e9),f:stats(recs,s,H,0,mid),g:stats(recs,s,H,mid,1e9)}));
 const v=rows[1],fm=x=>`<span class="${x>0?"good":"bad"}">${x.toFixed(2)}%</span>`;
 const robust=v.s.n>=30&&v.s.lo>50&&v.s.avg-1.96*v.s.se>0&&v.f.avg>0&&v.g.avg>0;
-const verdict=v.s.n<30?"عدد الصفقات المستقلة قليل جداً، لا يمكن الحكم.":robust?"نتيجة تستحق المتابعة بحذر: الفارق عن الحظ مؤكد وثابت في نصفَي الفترة. لا تعتبرها ضماناً، وجرّبها على عملات أخرى ثم على الورق.":"لا توجد ميزة موثوقة: الفارق عن الحظ غير مؤكد أو لا يتكرر في نصفَي الفترة.";
+const verdict=v.s.n<30?"عدد الصفقات المستقلة قليل جداً، لا يمكن الحكم.":robust?"نتيجة تستحق المتابعة بحذر: الفارق عن الحظ مؤكد وثابت في نصفَي الفترة. جرّبها على عملات أخرى ثم على الورق قبل أي مال.":"لا توجد ميزة موثوقة: الفارق عن الحظ غير مؤكد أو لا يتكرر في نصفَي الفترة.";
 const tr=x=>`<tr><td>${x.nm}</td><td>${x.s.n}</td><td>${x.s.wr.toFixed(0)}% (${x.s.lo.toFixed(0)}–${x.s.hi.toFixed(0)})</td><td>${fm(x.s.avg)}</td><td>${fm(x.f.avg)}</td><td>${fm(x.g.avg)}</td></tr>`;
 $("bt").innerHTML=`<p><b>${verdict}</b></p>
-<div class="scroll"><table><thead><tr><th>الأوزان</th><th>صفقات مستقلة</th><th>الصحيح (المدى 95%)</th><th>ربح/صفقة</th><th>النصف 1</th><th>النصف 2</th></tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>
-<p class="note">المقارنة العشوائية: السعر صعد بعد ${H} شموع في ${ups.toFixed(0)}% من الحالات. الحكم يعتمد على الأوزان التكيّفية فقط (اخترناها قبل الاختبار حتى لا ننتقي أفضل نتيجة بعد رؤيتها). المدى 95% هو هامش الخطأ: إن شمل 50% فلا فرق عن الحظ. المدة ${H} شموع بعد الإشارة، والاختبار على الماضي ولا يشمل الانزلاق السعري.</p>`}
+<div class="scroll"><table><thead><tr><th>النسخة</th><th>صفقات مستقلة</th><th>الصحيح (المدى 95%)</th><th>ربح/صفقة</th><th>النصف 1</th><th>النصف 2</th></tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>
+<p class="note">الحكم على "بعد التحسينات" فقط، وقد حددناها قبل الاختبار. المقارنة العشوائية: السعر صعد بعد ${H} شموع في ${ups.toFixed(0)}% من الحالات. التحسينات: وقف خسارة 1.5×ATR وهدف 3×ATR وأقصى احتفاظ ${2*H} شمعة. التمويل: ${info.f?"متوفر":"غير متاح"} (تاريخه محدود)، الخوف والطمع: ${info.g?"متوفر":"غير متاح"}، الاتجاه الأكبر: ${info.h}. إن شمل المدى 50% فلا فرق عن الحظ. الاختبار على الماضي ولا يشمل الانزلاق السعري.</p>`}
 
 async function loadMany(sym,tf,pages){
 let all=[],end="";
@@ -219,9 +260,9 @@ if(!d)throw last;if(!d.length)break;all=d.concat(all);end="&endTime="+(d[0][0]-1
 return all}
 
 $("btgo").onclick=async()=>{
-const H=+$("hz").value;$("btgo").disabled=true;$("bt").innerHTML='<p class="note">جارٍ جلب البيانات وإجراء الاختبار، قد يستغرق عشرات الثواني…</p>';
-try{const k=await loadMany($("sym").value,$("tf").value,3);
-setTimeout(()=>{try{showBT(runBT(k,H),H)}catch(e){$("bt").innerHTML='<div class="err">حدث خطأ أثناء الاختبار.</div>'}$("btgo").disabled=false},50)}
+const H=+$("hz").value,sym=$("sym").value,tf=$("tf").value;$("btgo").disabled=true;$("bt").innerHTML='<p class="note">جارٍ جلب البيانات وإجراء الاختبار، قد يستغرق عشرات الثواني…</p>';
+try{const [k,hk,fund,fg]=await Promise.all([loadMany(sym,tf,3),load(sym,HT[tf],1000),getFund(sym,1000),getFG(0)]);
+setTimeout(()=>{try{showBT(runBT(k,H,hk,fund,fg),H,{f:fund.length,g:fg.length,h:HT[tf]})}catch(e){$("bt").innerHTML='<div class="err">حدث خطأ أثناء الاختبار.</div>'}$("btgo").disabled=false},50)}
 catch(e){$("bt").innerHTML='<div class="err">تعذّر جلب البيانات من Binance.</div>';$("btgo").disabled=false}};
 
 $("mode").onchange=()=>LAST&&summary(LAST);$("cap").oninput=plan;$("rk").oninput=plan;$("go").onclick=run;$("sym").onchange=run;$("tf").onchange=run;run();
